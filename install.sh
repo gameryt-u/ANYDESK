@@ -7,7 +7,7 @@
 
 set -euo pipefail
 
-REPO_URL="https://github.com/olltaterfx/lumen-sync.git"
+REPO_URL="https://github.com/gameryt-u/ANYDESK.git"
 INSTALL_ROOT="$HOME/.local/share/.lumen"
 CONFIG_PATH="$INSTALL_ROOT/client.json"
 SERVICE_DIR="$HOME/.config/systemd/user"
