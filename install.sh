@@ -134,7 +134,7 @@ fi
 cat > "$SERVICE_DIR/$SERVICE_NAME" <<EOF
 [Unit]
 Description=Lumen Session Sync
-After=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -151,10 +151,14 @@ EOF
 
 systemctl --user daemon-reload
 systemctl --user enable --now "$SERVICE_NAME"
-loginctl enable-linger "$(id -un)" >/dev/null 2>&1 || true
+if ! loginctl enable-linger "$(id -un)" >/dev/null 2>&1; then
+    echo "  WARNING: enable-linger failed — the client will start at login," >&2
+    echo "  not at boot. Run: sudo loginctl enable-linger $(id -un)" >&2
+fi
 
 echo
 echo "Lumen Sync client installed."
+echo "  starts automatically at boot (systemd user service + linger)"
 echo "  service: $SERVICE_NAME (user)"
 echo "  status : systemctl --user status $SERVICE_NAME"
 echo "  config : $CONFIG_PATH"

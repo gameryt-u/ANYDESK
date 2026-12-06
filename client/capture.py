@@ -6,12 +6,54 @@ dedicated ffmpeg copy so the system binary is untouched). Falls back to X11
 when kmsgrab is unavailable and keeps retrying with backoff instead of dying.
 """
 
+import glob
 import io
 import os
 import shutil
 import subprocess
 import threading
 import time
+
+
+def refresh_session_env():
+    """Recover DISPLAY / WAYLAND_DISPLAY for services started at boot.
+
+    A lingering systemd user service starts before the graphical session, so
+    the desktop environment variables are not in its environment. They become
+    available once the user logs in; re-detect on every capture retry.
+    """
+    uid = os.getuid()
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % uid
+    if os.path.isdir(runtime):
+        os.environ.setdefault("XDG_RUNTIME_DIR", runtime)
+        if not os.environ.get("WAYLAND_DISPLAY"):
+            sockets = [candidate for candidate in
+                       glob.glob(os.path.join(runtime, "wayland-*"))
+                       if not candidate.endswith(".lock")]
+            if sockets:
+                sockets.sort(key=lambda path: os.path.getmtime(path),
+                             reverse=True)
+                os.environ["WAYLAND_DISPLAY"] = os.path.basename(sockets[0])
+    if not os.environ.get("DISPLAY"):
+        x_sockets = sorted(glob.glob("/tmp/.X11-unix/X*"))
+        if x_sockets:
+            os.environ["DISPLAY"] = ":" + os.path.basename(x_sockets[0])[1:]
+    if not os.environ.get("XAUTHORITY"):
+        candidates = []
+        if os.path.isdir(runtime):
+            candidates.extend(glob.glob(os.path.join(runtime, "xauth_*")))
+        home_auth = os.path.join(os.path.expanduser("~"), ".Xauthority")
+        if os.path.exists(home_auth):
+            candidates.append(home_auth)
+        if candidates:
+            newest = max(candidates,
+                         key=lambda path: os.path.getmtime(path))
+            os.environ["XAUTHORITY"] = newest
+    if not os.environ.get("XDG_SESSION_TYPE"):
+        if os.environ.get("WAYLAND_DISPLAY"):
+            os.environ["XDG_SESSION_TYPE"] = "wayland"
+        elif os.environ.get("DISPLAY"):
+            os.environ["XDG_SESSION_TYPE"] = "x11"
 
 
 class CaptureController:
@@ -32,14 +74,12 @@ class CaptureController:
                           max(0, int(monitor or 0)))
         self.stop()
         stop = threading.Event()
-        method = self._detect()
-        thread = threading.Thread(target=self._loop, args=(method, stop),
+        thread = threading.Thread(target=self._loop, args=(stop,),
                                   daemon=True, name="lumen-capture")
         with self._lock:
             self._stop = stop
             self._thread = thread
         thread.start()
-        self.on_status("capture: %s" % method)
 
     def update(self, fps=None, quality=None, width=None, monitor=None):
         current = list(self._settings)
@@ -96,9 +136,15 @@ class CaptureController:
         return shutil.which("ffmpeg")
 
     # -- worker loop -------------------------------------------------------
-    def _loop(self, method, stop):
+    def _loop(self, stop):
         failures = 0
+        last_method = None
         while not stop.is_set():
+            refresh_session_env()
+            method = self._detect()
+            if method != last_method:
+                self.on_status("capture: %s" % method)
+                last_method = method
             if method == "kmsgrab":
                 self._run_kmsgrab(stop)
             else:

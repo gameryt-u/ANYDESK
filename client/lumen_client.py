@@ -459,7 +459,7 @@ class Client:
             except Exception as exc:
                 log("connection error: %s" % exc)
             await asyncio.sleep(backoff)
-            backoff = min(backoff * 2, 60)
+            backoff = min(backoff * 2, 30)
 
 
 def acquire_lock():
